@@ -282,7 +282,9 @@ export class TaskScheduler<
 
 	private _idGenerator = createWrappingCounter(0xff_ff_ff);
 	private _continueSignal: DeferredPromise<void> | undefined;
-	private _stopSignal: DeferredPromise<void> | undefined;
+	/** Set by `stop()`. The run loop exits the next time no task may run. */
+	private _stopRequested = false;
+	/** Resolves when the run loop has exited */
 	private _stopPromise: DeferredPromise<void> | undefined;
 
 	/**
@@ -806,7 +808,8 @@ export class TaskScheduler<
 	}
 
 	public start(): void {
-		this._stopSignal = createDeferredPromise();
+		this._stopRequested = false;
+		this._stopPromise = createDeferredPromise();
 		// A timer instead of setImmediate, which only exists on Node.js and its clones
 		setTimeout(async () => {
 			try {
@@ -936,23 +939,20 @@ export class TaskScheduler<
 				continue;
 			}
 
-			// No task may run right now. Wait for a new task, a settled promise or the stop signal
+			if (this._stopRequested) break;
+
+			// No task may run right now. Wait for a new task, a settled promise or stop()
 			this._continueSignal = createDeferredPromise();
-			const nextAction = await Promise.race([
-				this._continueSignal.then(() => "continue" as const),
-				this._stopSignal!.then(() => "stop" as const),
-			]);
+			await this._continueSignal;
 			this._continueSignal = undefined;
-			if (nextAction === "stop") break;
 		}
 		this._stopPromise!.resolve();
 	}
 
 	public async stop(): Promise<void> {
-		if (!this._stopSignal) return;
-		// Signal to the task runner that it should stop
-		this._stopPromise = createDeferredPromise();
-		this._stopSignal.resolve();
+		if (!this._stopPromise) return;
+		this._stopRequested = true;
+		this._continueSignal?.resolve();
 		await this._stopPromise;
 	}
 }
