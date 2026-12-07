@@ -1,3 +1,5 @@
+// These tests run in their own file, so V8 has not optimized the scheduler's run loop yet.
+// Optimized code drops unused locals from a suspended async function, which hides leaks of those locals.
 import { promiseHooks } from "node:v8";
 import { test } from "vitest";
 import { TaskPriority, TaskScheduler } from "./Task.js";
@@ -22,6 +24,65 @@ async function collectGarbage(): Promise<void> {
 		);
 	}
 }
+
+/** Queues a task that returns a buffer and drops the result. Returns a weak reference to the buffer. */
+async function queueTaskReturningBuffer(
+	scheduler: TaskScheduler,
+): Promise<WeakRef<Uint8Array>> {
+	let ref: WeakRef<Uint8Array> | undefined;
+	await scheduler.queueTask({
+		priority: TaskPriority.Normal,
+		task: async function* () {
+			const buffer = new Uint8Array(1024 * 1024);
+			ref = new WeakRef(buffer);
+			return buffer;
+		},
+	});
+	return ref!;
+}
+
+/** Queues a task whose subtask captures a buffer. Returns a weak reference to the buffer. */
+async function queueTaskWithSubtask(
+	scheduler: TaskScheduler,
+): Promise<WeakRef<Uint8Array>> {
+	let ref: WeakRef<Uint8Array> | undefined;
+	await scheduler.queueTask({
+		priority: TaskPriority.Normal,
+		task: async function* () {
+			const buffer = new Uint8Array(1024 * 1024);
+			ref = new WeakRef(buffer);
+			yield {
+				priority: TaskPriority.Normal,
+				task: async function* () {
+					return buffer.length;
+				},
+			};
+		},
+	});
+	return ref!;
+}
+
+test("An idle scheduler does not keep the result of the last task alive", async (t) => {
+	const scheduler = new TaskScheduler();
+	scheduler.start();
+
+	const ref = await queueTaskReturningBuffer(scheduler);
+	await collectGarbage();
+	t.expect(ref.deref()).toBeUndefined();
+
+	await scheduler.stop();
+});
+
+test("An idle scheduler does not keep the last subtask alive", async (t) => {
+	const scheduler = new TaskScheduler();
+	scheduler.start();
+
+	const ref = await queueTaskWithSubtask(scheduler);
+	await collectGarbage();
+	t.expect(ref.deref()).toBeUndefined();
+
+	await scheduler.stop();
+});
 
 test("Idle waits of the scheduler do not keep promises alive", async (t) => {
 	const scheduler = new TaskScheduler();
