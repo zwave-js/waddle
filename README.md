@@ -524,7 +524,7 @@ const scheduler = new TaskScheduler(() => new Error("We are all doomed!"));
 -->
 ### __WORK IN PROGRESS__
 
-- Fixed: A task queued right when the scheduler went idle did not run until another task was queued or `stop()` was called
+- Fixed: A task queued right when the scheduler went idle did not run until another task was queued or `stop()` was called. This was a regression in 1.3.3.
 
 ### 1.3.3 (2026-12-10)
 
