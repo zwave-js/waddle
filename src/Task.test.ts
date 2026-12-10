@@ -3898,3 +3898,31 @@ test("A higher-priority task queued while a parent spawns a non-interruptible su
 
 	await scheduler.stop();
 });
+
+test("A task queued while the scheduler goes idle runs", async (t) => {
+	const scheduler = new TaskScheduler();
+	scheduler.start();
+
+	// Queue the second task after a varying number of microtasks, so one of them lands between the last step and the idle wait
+	for (let ticks = 0; ticks < 20; ticks++) {
+		await scheduler.queueTask({
+			priority: TaskPriority.Normal,
+			task: async function* () {},
+		});
+		for (let i = 0; i < ticks; i++) await Promise.resolve();
+
+		const second = scheduler.queueTask({
+			priority: TaskPriority.Normal,
+			task: async function* () {
+				return ticks;
+			},
+		});
+		const result = await Promise.race([
+			second,
+			wait(100).then(() => "timeout"),
+		]);
+		t.expect(result, `after ${ticks} microtasks`).toBe(ticks);
+	}
+
+	await scheduler.stop();
+});
