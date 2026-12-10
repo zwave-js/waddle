@@ -941,6 +941,10 @@ export class TaskScheduler<
 
 			if (this._stopRequested) break;
 
+			// Check again, because a task queued while awaiting stepNextTask() found no continue signal to resolve.
+			// The check and the creation of the signal must happen without an await in between.
+			if (this.pickNextTask()) continue;
+
 			// No task may run right now. Wait for a new task, a settled promise or stop()
 			this._continueSignal = createDeferredPromise();
 			await this._continueSignal;
