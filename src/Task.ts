@@ -941,7 +941,8 @@ export class TaskScheduler<
 
 			if (this._stopRequested) break;
 
-			// Check again, because a task queued while awaiting stepNextTask() found no continue signal to resolve.
+			// Check the queue again, because awaiting stepNextTask() lets a task be queued before the continue signal exists.
+			// That task resolves no signal and waits until something else wakes the loop.
 			// The check and the creation of the signal must happen without an await in between.
 			if (this.pickNextTask()) continue;
 
