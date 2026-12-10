@@ -282,7 +282,9 @@ export class TaskScheduler<
 
 	private _idGenerator = createWrappingCounter(0xff_ff_ff);
 	private _continueSignal: DeferredPromise<void> | undefined;
-	private _stopSignal: DeferredPromise<void> | undefined;
+	/** Set by `stop()`. The run loop exits the next time no task may run. */
+	private _stopRequested = false;
+	/** Resolves when the run loop has exited */
 	private _stopPromise: DeferredPromise<void> | undefined;
 
 	/**
@@ -806,7 +808,8 @@ export class TaskScheduler<
 	}
 
 	public start(): void {
-		this._stopSignal = createDeferredPromise();
+		this._stopRequested = false;
+		this._stopPromise = createDeferredPromise();
 		// A timer instead of setImmediate, which only exists on Node.js and its clones
 		setTimeout(async () => {
 			try {
@@ -817,142 +820,144 @@ export class TaskScheduler<
 		}, 0);
 	}
 
+	/** Steps the next task that may run. Returns `"idle"` when no task may run right now. */
+	private async stepNextTask(): Promise<"continue" | "idle"> {
+		const task = this.pickNextTask();
+		if (!task) return "idle";
+
+		// A task with a higher priority interrupts the current task, also while it waits
+		if (
+			this._currentTask &&
+			this._currentTask !== task &&
+			this._currentTask.interrupt === TaskInterruptBehavior.Restart &&
+			task.priority < this._currentTask.priority
+		) {
+			// The current task needs to be restarted after being interrupted, so reset it
+			const interrupted = this._currentTask;
+			this.releaseHolds(interrupted);
+			await interrupted.reset();
+			// Re-evaluate the queue if it changed during the reset.
+			// The reset task must be skipped, because it no longer waits and could be picked again.
+			const repicked = this.pickNextTask(interrupted);
+			if (this._currentTask !== interrupted || repicked !== task) {
+				return "continue";
+			}
+		}
+		this._currentTask = task;
+
+		if (this.verbose) {
+			console.log(`Stepping through task: ${getTaskName(task)}`);
+		}
+
+		// A started Restart or Forbidden task holds back other tasks until it is done
+		if (task.interrupt !== TaskInterruptBehavior.Resume) {
+			this._holders.add(task);
+		}
+
+		const finalizeCurrentTask = async () => {
+			this._tasks.remove(task);
+			this.releaseHolds(task);
+			// Claim the task before awaiting, so a concurrent removeTasks() skips it
+			this._currentTask = undefined;
+			if (task.parent) this.restoreParentTask(task.parent);
+			await task.reset();
+		};
+
+		// Execute the current task one step further
+		let stepResult: TaskStepResult<unknown, TaskTag>;
+		try {
+			stepResult = await task.step();
+		} catch (e) {
+			// Drop the error if the task was removed during the step. It was already rejected.
+			if (this._currentTask !== task) return "continue";
+
+			if (this.verbose) {
+				console.error(`- Task threw an error:`, e);
+			}
+			// The task threw an error, expose the result and clean up.
+			task.reject(e as Error);
+			await finalizeCurrentTask();
+			return "continue";
+		}
+
+		// Drop the step result if the task was removed during the step. It was already rejected.
+		if (this._currentTask !== task) return "continue";
+
+		if (stepResult.newState === TaskState.Done) {
+			if (this.verbose) {
+				console.log(`- Task finished`);
+			}
+			// The task is done, clean up
+			task.resolve(stepResult.result);
+			await finalizeCurrentTask();
+			return "continue";
+		} else if (stepResult.newState === TaskState.None) {
+			return "continue";
+		} else if (stepResult.newState === TaskState.AwaitingTask) {
+			// The task spawned a sub-task. Replace it with the sub-task and continue executing
+			if (this.verbose) {
+				console.log(`- Task spawned a sub-task`);
+			}
+			const subtask = stepResult.task;
+			const deadlock = this.findDeadlock(subtask);
+			if (deadlock) {
+				// Reject the subtask without queueing it.
+				// The task receives the error at its yield once it steps again.
+				const error = new Error(
+					`Subtask ${getTaskName(subtask)} would wait forever. ${deadlock.join(". ")}.`,
+				);
+				if (this.verbose) {
+					console.error(`- ${error.message}`);
+				}
+				subtask.reject(error as TError);
+				this.endTurn(task);
+				return "continue";
+			}
+			this._tasks.remove(task);
+			this.assignNextTurn(task);
+			// A subtask with a higher priority gets its own turn
+			this.assignNextTurn(subtask);
+			this._tasks.add(subtask);
+			// Switching to the subtask must not count as interrupting the parent
+			this._currentTask = undefined;
+		} else {
+			if (stepResult.newState === TaskState.AwaitingPromise) {
+				// The task is waiting for something
+				if (this.verbose) {
+					console.log(`- Task waiting`);
+				}
+				// Skip the task until its promise settles, so other tasks can run in the meantime
+				this.trackWaitingTask(task, stepResult.promise);
+			}
+			this.endTurn(task);
+		}
+		return "continue";
+	}
+
 	private async run(): Promise<void> {
 		while (true) {
-			const task = this.pickNextTask();
-			if (task) {
-				// A task with a higher priority interrupts the current task, also while it waits
-				if (
-					this._currentTask &&
-					this._currentTask !== task &&
-					this._currentTask.interrupt ===
-						TaskInterruptBehavior.Restart &&
-					task.priority < this._currentTask.priority
-				) {
-					// The current task needs to be restarted after being interrupted, so reset it
-					const interrupted = this._currentTask;
-					this.releaseHolds(interrupted);
-					await interrupted.reset();
-					// Re-evaluate the queue if it changed during the reset.
-					// The reset task must be skipped, because it no longer waits and could be picked again.
-					const repicked = this.pickNextTask(interrupted);
-					if (
-						this._currentTask !== interrupted ||
-						repicked !== task
-					) {
-						continue;
-					}
-				}
-				this._currentTask = task;
+			// Step tasks in a separate function. Otherwise V8 keeps the data of the last task alive while the loop waits below
+			if ((await this.stepNextTask()) === "continue") continue;
 
-				if (this.verbose) {
-					console.log(`Stepping through task: ${getTaskName(task)}`);
-				}
+			if (this._stopRequested) break;
 
-				// A started Restart or Forbidden task holds back other tasks until it is done
-				if (task.interrupt !== TaskInterruptBehavior.Resume) {
-					this._holders.add(task);
-				}
-
-				const finalizeCurrentTask = async () => {
-					this._tasks.remove(task);
-					this.releaseHolds(task);
-					// Claim the task before awaiting, so a concurrent removeTasks() skips it
-					this._currentTask = undefined;
-					if (task.parent) this.restoreParentTask(task.parent);
-					await task.reset();
-				};
-
-				// Execute the current task one step further
-				let stepResult: TaskStepResult<unknown, TaskTag>;
-				try {
-					stepResult = await task.step();
-				} catch (e) {
-					// Drop the error if the task was removed during the step. It was already rejected.
-					if (this._currentTask !== task) continue;
-
-					if (this.verbose) {
-						console.error(`- Task threw an error:`, e);
-					}
-					// The task threw an error, expose the result and clean up.
-					task.reject(e as Error);
-					await finalizeCurrentTask();
-					// Then continue with the next iteration
-					continue;
-				}
-
-				// Drop the step result if the task was removed during the step. It was already rejected.
-				if (this._currentTask !== task) continue;
-
-				if (stepResult.newState === TaskState.Done) {
-					if (this.verbose) {
-						console.log(`- Task finished`);
-					}
-					// The task is done, clean up
-					task.resolve(stepResult.result);
-					await finalizeCurrentTask();
-					// Then continue with the next iteration
-					continue;
-				} else if (stepResult.newState === TaskState.None) {
-					continue;
-				} else if (stepResult.newState === TaskState.AwaitingTask) {
-					// The task spawned a sub-task. Replace it with the sub-task and continue executing
-					if (this.verbose) {
-						console.log(`- Task spawned a sub-task`);
-					}
-					const subtask = stepResult.task;
-					const deadlock = this.findDeadlock(subtask);
-					if (deadlock) {
-						// Reject the subtask without queueing it.
-						// The task receives the error at its yield once it steps again.
-						const error = new Error(
-							`Subtask ${getTaskName(subtask)} would wait forever. ${deadlock.join(". ")}.`,
-						);
-						if (this.verbose) {
-							console.error(`- ${error.message}`);
-						}
-						subtask.reject(error as TError);
-						this.endTurn(task);
-						continue;
-					}
-					this._tasks.remove(task);
-					this.assignNextTurn(task);
-					// A subtask with a higher priority gets its own turn
-					this.assignNextTurn(subtask);
-					this._tasks.add(subtask);
-					// Switching to the subtask must not count as interrupting the parent
-					this._currentTask = undefined;
-				} else {
-					if (stepResult.newState === TaskState.AwaitingPromise) {
-						// The task is waiting for something
-						if (this.verbose) {
-							console.log(`- Task waiting`);
-						}
-						// Skip the task until its promise settles, so other tasks can run in the meantime
-						this.trackWaitingTask(task, stepResult.promise);
-					}
-					this.endTurn(task);
-				}
-				continue;
-			}
-
-			// No task may run right now. Wait for a new task, a settled promise or the stop signal
+			// No task may run right now. Wait for a new task, a settled promise or stop()
 			this._continueSignal = createDeferredPromise();
-			const nextAction = await Promise.race([
-				this._continueSignal.then(() => "continue" as const),
-				this._stopSignal!.then(() => "stop" as const),
-			]);
+			await this._continueSignal;
 			this._continueSignal = undefined;
-			if (nextAction === "stop") break;
 		}
 		this._stopPromise!.resolve();
 	}
 
+	/**
+	 * Stops the scheduler once no task may run anymore.
+	 * Call `start()` again only after the returned promise resolves.
+	 * A `start()` call before that keeps the old run loop running next to the new one.
+	 */
 	public async stop(): Promise<void> {
-		if (!this._stopSignal) return;
-		// Signal to the task runner that it should stop
-		this._stopPromise = createDeferredPromise();
-		this._stopSignal.resolve();
+		if (!this._stopPromise) return;
+		this._stopRequested = true;
+		this._continueSignal?.resolve();
 		await this._stopPromise;
 	}
 }

@@ -697,6 +697,38 @@ test("Stopping the scheduler works after multiple tasks have run to completion",
 	await scheduler.stop();
 });
 
+test("The scheduler runs tasks again after it was stopped and started", async (t) => {
+	const scheduler = new TaskScheduler();
+	scheduler.start();
+	t.expect(
+		await scheduler.queueTask({
+			priority: TaskPriority.Normal,
+			task: async function* () {
+				return 1;
+			},
+		}),
+	).toBe(1);
+	await scheduler.stop();
+
+	scheduler.start();
+	t.expect(
+		await scheduler.queueTask({
+			priority: TaskPriority.Normal,
+			task: async function* () {
+				return 2;
+			},
+		}),
+	).toBe(2);
+	await scheduler.stop();
+});
+
+test("Calling stop() again resolves once the scheduler has stopped", async (t) => {
+	const scheduler = new TaskScheduler();
+	scheduler.start();
+	await Promise.all([scheduler.stop(), scheduler.stop()]);
+	await scheduler.stop();
+});
+
 test("Tasks can yield-queue higher-priority tasks", async (t) => {
 	const scheduler = new TaskScheduler();
 	scheduler.start();
