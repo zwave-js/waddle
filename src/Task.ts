@@ -820,10 +820,10 @@ export class TaskScheduler<
 		}, 0);
 	}
 
-	/** Steps the next task that may run. Returns `false` when no task may run right now. */
-	private async stepNextTask(): Promise<boolean> {
+	/** Steps the next task that may run. Returns `"idle"` when no task may run right now. */
+	private async stepNextTask(): Promise<"continue" | "idle"> {
 		const task = this.pickNextTask();
-		if (!task) return false;
+		if (!task) return "idle";
 
 		// A task with a higher priority interrupts the current task, also while it waits
 		if (
@@ -840,7 +840,7 @@ export class TaskScheduler<
 			// The reset task must be skipped, because it no longer waits and could be picked again.
 			const repicked = this.pickNextTask(interrupted);
 			if (this._currentTask !== interrupted || repicked !== task) {
-				return true;
+				return "continue";
 			}
 		}
 		this._currentTask = task;
@@ -869,7 +869,7 @@ export class TaskScheduler<
 			stepResult = await task.step();
 		} catch (e) {
 			// Drop the error if the task was removed during the step. It was already rejected.
-			if (this._currentTask !== task) return true;
+			if (this._currentTask !== task) return "continue";
 
 			if (this.verbose) {
 				console.error(`- Task threw an error:`, e);
@@ -877,11 +877,11 @@ export class TaskScheduler<
 			// The task threw an error, expose the result and clean up.
 			task.reject(e as Error);
 			await finalizeCurrentTask();
-			return true;
+			return "continue";
 		}
 
 		// Drop the step result if the task was removed during the step. It was already rejected.
-		if (this._currentTask !== task) return true;
+		if (this._currentTask !== task) return "continue";
 
 		if (stepResult.newState === TaskState.Done) {
 			if (this.verbose) {
@@ -890,9 +890,9 @@ export class TaskScheduler<
 			// The task is done, clean up
 			task.resolve(stepResult.result);
 			await finalizeCurrentTask();
-			return true;
+			return "continue";
 		} else if (stepResult.newState === TaskState.None) {
-			return true;
+			return "continue";
 		} else if (stepResult.newState === TaskState.AwaitingTask) {
 			// The task spawned a sub-task. Replace it with the sub-task and continue executing
 			if (this.verbose) {
@@ -911,7 +911,7 @@ export class TaskScheduler<
 				}
 				subtask.reject(error as TError);
 				this.endTurn(task);
-				return true;
+				return "continue";
 			}
 			this._tasks.remove(task);
 			this.assignNextTurn(task);
@@ -931,13 +931,13 @@ export class TaskScheduler<
 			}
 			this.endTurn(task);
 		}
-		return true;
+		return "continue";
 	}
 
 	private async run(): Promise<void> {
 		while (true) {
-			// Locals of run() must not reference task data, because V8 keeps them alive while the loop waits below
-			if (await this.stepNextTask()) continue;
+			// Step tasks in a separate function. Otherwise V8 keeps the data of the last task alive while the loop waits below
+			if ((await this.stepNextTask()) === "continue") continue;
 
 			if (this._stopRequested) break;
 
