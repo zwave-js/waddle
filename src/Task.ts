@@ -949,6 +949,11 @@ export class TaskScheduler<
 		this._stopPromise!.resolve();
 	}
 
+	/**
+	 * Stops the scheduler once no task may run anymore.
+	 * Call `start()` again only after the returned promise resolves.
+	 * A `start()` call before that keeps the old run loop running next to the new one.
+	 */
 	public async stop(): Promise<void> {
 		if (!this._stopPromise) return;
 		this._stopRequested = true;
