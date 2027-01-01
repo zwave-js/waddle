@@ -535,10 +535,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@tsconfig/node20@npm:^20.1.9":
-  version: 20.1.9
-  resolution: "@tsconfig/node20@npm:20.1.9"
-  checksum: 10c0/04e4e515dc6ce9386af74accb565884c3771b355208acc3d3dee32f0ce4c1d12e59319e05200fb2b87a8655ed4d8eb9910e36667a91e4683879feea9938d90d1
+"@tsconfig/node22@npm:^22.0.0":
+  version: 22.0.8
+  resolution: "@tsconfig/node22@npm:22.0.8"
+  checksum: 10c0/108a8d5d5a9035bdabfd8df660e0fa512c0164d7ebdce39dbfb3388f84195021886245b7913dd1148b4ac5cd7157e17aa0cd5b952ae0d8c3cc6d3affa6c647b5
   languageName: node
   linkType: hard
 
@@ -673,7 +673,7 @@ __metadata:
     "@alcalzone/esm2cjs": "npm:^1.4.2"
     "@alcalzone/release-script": "npm:^5.2.1"
     "@alcalzone/release-script-plugin-license": "npm:^5.2.0"
-    "@tsconfig/node20": "npm:^20.1.9"
+    "@tsconfig/node22": "npm:^22.0.0"
     "@types/node": "npm:^20.19.43"
     alcalzone-shared: "npm:^5.0.0"
     prettier: "npm:^3.5.3"

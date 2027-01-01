@@ -28,7 +28,7 @@
     "@alcalzone/esm2cjs": "^1.4.2",
     "@alcalzone/release-script": "^5.2.1",
     "@alcalzone/release-script-plugin-license": "^5.2.0",
-    "@tsconfig/node20": "^20.1.9",
+    "@tsconfig/node22": "^22.0.0",
     "@types/node": "^20.19.43",
     "prettier": "^3.5.3",
     "typescript": "^5.8.3",
