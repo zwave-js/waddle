@@ -68,13 +68,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@alcalzone/release-script-plugin-license@npm:^5.2.0":
-  version: 5.2.0
-  resolution: "@alcalzone/release-script-plugin-license@npm:5.2.0"
+"@alcalzone/release-script-plugin-license@npm:^5.2.2":
+  version: 5.2.2
+  resolution: "@alcalzone/release-script-plugin-license@npm:5.2.2"
   dependencies:
     "@alcalzone/release-script-core": "npm:5.2.0"
     tiny-glob: "npm:^0.2.9"
-  checksum: 10c0/eeee3fef09c9d573399de9ed6069cd46befb7138f66d05a4ccea0f4e6a0ce07ab0e202c4da4331783bdee41d070436d89eef33f4a7099cdf8c7705c93334f3ae
+  checksum: 10c0/15df2176b732adb07439703fc491259d49d4d101d775fe0c92388b225a4ba6d6f7de9cb2da6f43afd5b2fc006e86a7b9766360f1587f083f6c300f2082ab282b
   languageName: node
   linkType: hard
 
@@ -672,7 +672,7 @@ __metadata:
   dependencies:
     "@alcalzone/esm2cjs": "npm:^1.4.2"
     "@alcalzone/release-script": "npm:^5.2.1"
-    "@alcalzone/release-script-plugin-license": "npm:^5.2.0"
+    "@alcalzone/release-script-plugin-license": "npm:^5.2.2"
     "@tsconfig/node20": "npm:^20.1.9"
     "@types/node": "npm:^20.19.43"
     alcalzone-shared: "npm:^5.0.0"
